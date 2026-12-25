@@ -11,6 +11,7 @@
 
 use crate::error::{Error, Result};
 use crate::tick::{Bits32, TickWidth};
+use crate::time::quotient;
 
 /// The kernel configuration, as constants a type carries.
 ///
@@ -197,7 +198,7 @@ pub trait Config {
         let hz = u64::from(Self::TICK_RATE_HZ);
         let ticks = ms
             .checked_mul(hz)
-            .map_or(<Self::Tick as TickWidth>::MAX, |n| n / 1000);
+            .map_or(<Self::Tick as TickWidth>::MAX, |n| quotient(n, 1000));
         ticks.min(<Self::Tick as TickWidth>::MAX)
     }
 
@@ -205,10 +206,10 @@ pub trait Config {
     /// saturating.
     #[must_use]
     fn ticks_to_ms(ticks: u64) -> u64 {
-        let hz = u64::from(Self::TICK_RATE_HZ).max(1);
+        let hz = Self::TICK_RATE_HZ.max(1);
         ticks
             .checked_mul(1000)
-            .map_or(u64::MAX, |n| n.checked_div(hz).unwrap_or(0))
+            .map_or(u64::MAX, |n| quotient(n, hz))
     }
 }
 

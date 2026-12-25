@@ -9,6 +9,26 @@
 use crate::config::Config;
 use crate::tick::TickWidth;
 
+/// `n / by`, floored; `0` when `by` is zero.
+///
+/// A 32-bit target has no 64-bit divide, so `n / by` is a call into the
+/// compiler's runtime even when `by` is a constant. The times a firmware
+/// converts fit in 32 bits, and there the quotient is one multiply.
+#[inline]
+pub(crate) const fn quotient(n: u64, by: u32) -> u64 {
+    if n <= u32::MAX as u64 {
+        // Fits: tested on the line above.
+        return match (n as u32).checked_div(by) {
+            Some(q) => q as u64,
+            None => 0,
+        };
+    }
+    match n.checked_div(by as u64) {
+        Some(q) => q,
+        None => 0,
+    }
+}
+
 /// A span of wall time, converted to ticks against a configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Duration {
