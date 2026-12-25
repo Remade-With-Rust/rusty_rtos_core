@@ -15,6 +15,7 @@ use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 
 use crate::error::{Error, Result};
+use crate::text::Tail;
 
 /// The kinds of kernel object a handle can name. Sealed to the kernel's set.
 pub trait Kind: Copy + Clone + fmt::Debug + PartialEq + Eq + 'static {
@@ -188,11 +189,16 @@ impl<K: Kind> Default for Handle<K> {
 }
 impl<K: Kind> fmt::Debug for Handle<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(K::NAME)?;
         if self.is_null() {
-            write!(f, "{}:null", K::NAME)
-        } else {
-            write!(f, "{}:{}@{}", K::NAME, self.index, self.generation)
+            return f.write_str(":null");
         }
+        let mut t = Tail::new();
+        t.number(self.generation);
+        t.byte(b'@');
+        t.number(self.index);
+        t.byte(b':');
+        f.write_str(t.as_str())
     }
 }
 impl<K: Kind> fmt::Display for Handle<K> {
@@ -215,6 +221,32 @@ mod tests {
         assert!(TaskHandle::from_raw(0).is_null());
         assert_eq!(TaskHandle::NULL.non_null(), Err(Error::InvalidHandle));
         assert_eq!(h.non_null(), Ok(h));
+    }
+
+    /// The text is the one `write!("{}:{}@{}")` printed, at every length of
+    /// either number, and a width on the outside still pads nothing.
+    #[test]
+    fn a_handle_prints_as_kind_index_and_generation() {
+        extern crate std;
+        use std::format;
+        assert_eq!(format!("{:?}", TaskHandle::NULL), "task:null");
+        assert_eq!(format!("{}", QueueHandle::from_parts(9, 0)), "queue:null");
+        let mut edges = std::vec![0, u32::MAX, u32::MAX.wrapping_sub(1)];
+        let mut ten = 1u32;
+        while let Some(next) = ten.checked_mul(10) {
+            edges.extend([ten, next.wrapping_sub(1)]);
+            ten = next;
+        }
+        edges.push(ten);
+        for &index in &edges {
+            for &generation in edges.iter().filter(|&&g| g != 0) {
+                let h = StreamBufferHandle::from_parts(index, generation);
+                let want = format!("stream-buffer:{index}@{generation}");
+                assert_eq!(format!("{h}"), want);
+                assert_eq!(format!("{h:?}"), want);
+                assert_eq!(format!("{h:>60}"), want);
+            }
+        }
     }
 
     #[test]

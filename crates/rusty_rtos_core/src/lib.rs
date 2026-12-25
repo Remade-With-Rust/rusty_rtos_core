@@ -46,6 +46,7 @@ pub mod isr;
 pub mod list;
 pub mod port;
 pub mod priority;
+mod text;
 pub mod tick;
 pub mod time;
 pub mod trace;
