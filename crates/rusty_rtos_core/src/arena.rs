@@ -158,10 +158,7 @@ impl<K: Kind, T: Default, const N: usize> Arena<K, T, N> {
         };
         // Occupying a slot advances its counter and clears `FREE`. Past
         // `u16::MAX` it wraps to 1, never 0, so a live handle is never null.
-        let mut generation = (slot.generation & 0xFFFF).wrapping_add(1);
-        if generation > u32::from(u16::MAX) || generation == 0 {
-            generation = 1;
-        }
+        let generation = u32::from((slot.generation as u16).wrapping_add(1).max(1));
         slot.generation = generation;
         slot.value = value;
         // Wrapping: a free slot was found, so the arena is not full and
