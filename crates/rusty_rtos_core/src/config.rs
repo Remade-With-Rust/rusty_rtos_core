@@ -195,11 +195,30 @@ pub trait Config {
     /// at the tick width's maximum.
     #[must_use]
     fn ms_to_ticks(ms: u64) -> u64 {
+        let max = <Self::Tick as TickWidth>::MAX;
         let hz = u64::from(Self::TICK_RATE_HZ);
-        let ticks = ms
-            .checked_mul(hz)
-            .map_or(<Self::Tick as TickWidth>::MAX, |n| quotient(n, 1000));
-        ticks.min(<Self::Tick as TickWidth>::MAX)
+        // The rate is a constant, so each configuration compiles one of the
+        // three arms below. At a rate that is a multiple of 1000, or divides
+        // it, the multiply by `hz` and the divide by 1000 are one step.
+        let per_ms = Self::TICK_RATE_HZ / 1000;
+        let ms_per_tick = 1000u32.checked_div(Self::TICK_RATE_HZ).unwrap_or(0);
+        let many = per_ms > 0 && per_ms.wrapping_mul(1000) == Self::TICK_RATE_HZ;
+        let few = ms_per_tick.wrapping_mul(Self::TICK_RATE_HZ) == 1000;
+        if many || few {
+            // `ms * hz` past 64 bits saturates. Below a 64-bit tick there is
+            // no need to ask: a product that large is past `max` either way.
+            if max > u64::from(u32::MAX) && ms > u64::MAX.checked_div(hz).unwrap_or(0) {
+                return max;
+            }
+            return if many {
+                ms.saturating_mul(u64::from(per_ms)).min(max)
+            } else {
+                quotient(ms, ms_per_tick).min(max)
+            };
+        }
+        ms.checked_mul(hz)
+            .map_or(max, |n| quotient(n, 1000))
+            .min(max)
     }
 
     /// `pdTICKS_TO_MS(ticks)`: `ticks * 1000 / TICK_RATE_HZ`, floored,
@@ -207,6 +226,16 @@ pub trait Config {
     #[must_use]
     fn ticks_to_ms(ticks: u64) -> u64 {
         let hz = Self::TICK_RATE_HZ.max(1);
+        // As in `ms_to_ticks`: a tick that is whole milliseconds needs no
+        // division. Past `u64::MAX / 1000` the answer has always saturated.
+        let ms_per_tick = 1000u32.checked_div(hz).unwrap_or(0);
+        if ms_per_tick.wrapping_mul(hz) == 1000 {
+            return if ticks > u64::MAX / 1000 {
+                u64::MAX
+            } else {
+                ticks.wrapping_mul(u64::from(ms_per_tick))
+            };
+        }
         ticks
             .checked_mul(1000)
             .map_or(u64::MAX, |n| quotient(n, hz))
