@@ -9,6 +9,7 @@
 use core::fmt;
 
 use crate::error::{Error, Result};
+use crate::text::Tail;
 
 /// A task priority: `0` is the idle priority (`tskIDLE_PRIORITY`), higher
 /// numbers run first.
@@ -58,7 +59,9 @@ impl Priority {
 
 impl fmt::Display for Priority {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
+        let mut t = Tail::new();
+        t.number(u32::from(self.0));
+        f.write_str(t.as_str())
     }
 }
 
@@ -75,6 +78,17 @@ mod tests {
         assert_eq!(Priority::new(0, 0), Err(Error::InvalidPriority));
         assert_eq!(Priority::highest(5).unwrap().get(), 4);
         assert_eq!(Priority::highest(0), Err(Error::InvalidArgument));
+    }
+
+    #[test]
+    fn prints_as_its_number() {
+        extern crate std;
+        use std::format;
+        for raw in 0..u8::MAX {
+            let p = Priority::new(raw, u8::MAX).unwrap();
+            assert_eq!(format!("{p}"), format!("{raw}"));
+            assert_eq!(format!("{p:>6}"), format!("{raw}"));
+        }
     }
 
     #[test]
