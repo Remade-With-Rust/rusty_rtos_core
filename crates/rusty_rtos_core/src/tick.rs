@@ -127,7 +127,9 @@ impl<W: TickWidth> Tick<W> {
     /// belongs in the overflow delayed list).
     #[must_use]
     pub const fn overflows_by(self, n: u64) -> bool {
-        self.checked_add(n).is_none()
+        // The room left before the wrap. One compare, where building the sum to
+        // see whether it wrapped takes a mask and two.
+        n > W::MAX.wrapping_sub(self.raw)
     }
 }
 
@@ -181,6 +183,31 @@ mod tests {
         assert_eq!(after.get(), 4);
         assert_eq!(after.since(before), 10);
         assert_eq!(Tick::<Bits32>::ZERO.since(Tick::MAX), 1);
+    }
+
+    /// The two spellings of "does this wake time wrap?" agree, at each width
+    /// and around each edge of it.
+    #[test]
+    fn overflows_by_is_checked_add_failing() {
+        fn at<W: TickWidth>() {
+            let edges = [0, 1, 2, W::MAX / 2, W::MAX - 1, W::MAX];
+            for raw in edges {
+                let t = Tick::<W>::new(raw);
+                for around in edges
+                    .into_iter()
+                    .chain([W::MAX - raw, u64::MAX, u64::MAX - raw])
+                {
+                    for n in [around.wrapping_sub(1), around, around.wrapping_add(1)] {
+                        let wraps = u128::from(raw) + u128::from(n) > u128::from(W::MAX);
+                        assert_eq!(t.overflows_by(n), wraps, "{t:?} + {n}");
+                        assert_eq!(t.checked_add(n).is_none(), wraps, "{t:?} + {n}");
+                    }
+                }
+            }
+        }
+        at::<Bits16>();
+        at::<Bits32>();
+        at::<Bits64>();
     }
 
     #[test]
