@@ -974,12 +974,15 @@ impl<V: ListValue, const N: usize, const L: usize> ListsOf<V, N, L> {
         let _ = self.list_meta(list)?;
         let end = Self::end_of(list);
         let tail = self.at(end).prev;
-        // An empty list answers `MAX_VALUE` here without a branch, because
-        // `tail` is then the marker and a marker carries `MAX_VALUE`.
         let tail_value = self.at(tail).value;
         // `>=`, not `>`: `vListInsert` puts a later equal value AFTER the
         // ones already there, which is exactly where appending puts it.
-        if value >= tail_value {
+        //
+        // An EMPTY list is the other append. Its tail is the marker, which
+        // carries `MAX_VALUE`, so the compare alone sends the item down the
+        // walk to be told what is known here: one sleeping task, which is
+        // the usual delayed list, paid the walk on every sleep.
+        if value >= tail_value || tail == end {
             // A TRUE append: linked between the tail and the end marker.
             //
             // NOT `insert_end`, which links before the CURSOR and so appends
@@ -1464,6 +1467,33 @@ mod tests {
         // `insert_end` keeps the item's own, so a missed `set_value` here
         // would leave a zero at the tail and only show up as a wake order.
         assert_eq!(l.value(3).unwrap(), 30);
+    }
+
+    /// The append shortcuts agree with the walk, step by step, through lists
+    /// that empty and refill -- the state the empty shortcut is about.
+    #[test]
+    fn insert_sorted_agrees_with_insert_as_a_list_empties_and_refills() {
+        let mut fast = Lists::<16, 2>::new();
+        let mut walk = Lists::<16, 2>::new();
+        for step in 0_u16..200 {
+            let item = step * 5 % 6;
+            let value = u64::from(step * 7 % 11);
+            if fast.container(item).unwrap().is_some() {
+                assert_eq!(fast.remove(item), walk.remove(item));
+            } else {
+                // `u64::MAX` is the marker's own value: the tie to get wrong.
+                let value = if value == 10 { u64::MAX } else { value };
+                assert_eq!(
+                    fast.insert_sorted(0, item, value),
+                    walk.insert(0, item, value)
+                );
+            }
+            assert_eq!(order(&fast, 0), order(&walk, 0), "step {step}");
+            assert_eq!(fast.next_round_robin(0), walk.next_round_robin(0));
+        }
+        // And the refusals are the same from an empty list.
+        assert_eq!(fast.insert_sorted(2, 7, 1), walk.insert(2, 7, 1));
+        assert_eq!(fast.insert_sorted(1, 99, 1), walk.insert(1, 99, 1));
     }
 
     /// The tie rule, which is the promise that is silent when broken.
