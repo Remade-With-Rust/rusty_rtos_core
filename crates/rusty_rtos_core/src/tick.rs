@@ -7,6 +7,7 @@
 //! another; `Tick<Bits16>` wraps at 65 535 on the host exactly as it does on
 //! a chip, which is where the wrap tests live.
 
+use core::cmp::Ordering;
 use core::fmt;
 use core::marker::PhantomData;
 
@@ -56,7 +57,7 @@ impl TickWidth for Bits64 {
 ///
 /// Stored as a `u64` masked to the width, so the same code path serves every
 /// width and every arithmetic test can be run at all three on the host.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Tick<W: TickWidth> {
     raw: u64,
     width: PhantomData<W>,
@@ -133,6 +134,20 @@ impl<W: TickWidth> Tick<W> {
     }
 }
 
+// Manual, because a derive asks for `W: Ord` and no width has an order: derived,
+// `a < b` compiled for no tick at all. The order is the COUNT's, so it does not
+// see a wrap -- `Tick::since` is the question that does.
+impl<W: TickWidth> PartialOrd for Tick<W> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl<W: TickWidth> Ord for Tick<W> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.get().cmp(&other.get())
+    }
+}
+
 impl<W: TickWidth> Default for Tick<W> {
     fn default() -> Self {
         Self::ZERO
@@ -183,6 +198,26 @@ mod tests {
         assert_eq!(after.get(), 4);
         assert_eq!(after.since(before), 10);
         assert_eq!(Tick::<Bits32>::ZERO.since(Tick::MAX), 1);
+    }
+
+    /// Ticks compare as their counts, at a named width and at a generic one.
+    #[test]
+    fn ticks_compare_as_their_counts() {
+        fn at<W: TickWidth>() {
+            let edges = [0, 1, W::MAX / 2, W::MAX - 1, W::MAX];
+            for a in edges {
+                for b in edges {
+                    let (x, y) = (Tick::<W>::new(a), Tick::<W>::new(b));
+                    assert_eq!(x.cmp(&y), a.cmp(&b));
+                    assert_eq!(x.partial_cmp(&y), a.partial_cmp(&b));
+                    assert_eq!(x.max(y).get(), a.max(b));
+                }
+            }
+        }
+        at::<Bits16>();
+        at::<Bits32>();
+        at::<Bits64>();
+        assert!(Tick::<Bits32>::new(1) < Tick::<Bits32>::MAX);
     }
 
     /// The two spellings of "does this wake time wrap?" agree, at each width
