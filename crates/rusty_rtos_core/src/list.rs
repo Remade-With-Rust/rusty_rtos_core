@@ -835,31 +835,30 @@ impl<V: ListValue, const N: usize, const L: usize> ListsOf<V, N, L> {
             let n = self.item(item)?;
             (n.prev, n.next, n.container)
         };
-        if container == NO_LIST {
+        // `container` is the index of a list or [`NO_LIST`], and `SIZES_FIT`
+        // keeps `NO_LIST` out of `meta`'s range, so the bounds check IS the
+        // "in no list" test. Asked first, it is also the only one.
+        let Some(m) = self.meta.get_mut(usize::from(container)) else {
             return Err(Error::NotActive);
-        }
-        // Both unconditional, for the same reason as `link_between`.
-        self.at_mut(next).prev = prev;
-        self.at_mut(prev).next = next;
-        {
-            // `item` was validated above, so this needs no second check.
-            //
-            // ONLY `container`, which is what `uxListRemove` clears too. The
-            // two `NONE` writes that used to be here were hygiene, not
-            // safety: nothing can follow a removed node's links, because
-            // every path to them goes through a `container != NO_LIST` test
-            // first. They cost 2 stores per removal and the C makes neither.
-            self.at_mut(item).container = NO_LIST;
-        }
-        // `container` came out of a linked node, so it names a real list.
-        let m = self.list_meta_mut(container)?;
+        };
         if m.cursor == item {
             m.cursor = prev;
         }
-        // Wrapping: this is reached only after the item was found in this
-        // list and unlinked from it, so the length is at least one.
+        // Wrapping: the item is in this list, so the length is at least one.
         m.len = m.len.wrapping_sub(1);
-        Ok(m.len)
+        let len = m.len;
+        // Both unconditional, for the same reason as `link_between`.
+        self.at_mut(next).prev = prev;
+        self.at_mut(prev).next = next;
+        // `item` was validated above, so this needs no second check.
+        //
+        // ONLY `container`, which is what `uxListRemove` clears too. The
+        // two `NONE` writes that used to be here were hygiene, not
+        // safety: nothing can follow a removed node's links, because
+        // every path to them goes through a `container != NO_LIST` test
+        // first. They cost 2 stores per removal and the C makes neither.
+        self.at_mut(item).container = NO_LIST;
+        Ok(len)
     }
 
     /// `listLIST_IS_EMPTY`.
