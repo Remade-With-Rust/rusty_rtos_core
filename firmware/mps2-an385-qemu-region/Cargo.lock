@@ -184,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "rusty_rtos_alloc"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "rusty_alloc",
  "rusty_alloc-api",
