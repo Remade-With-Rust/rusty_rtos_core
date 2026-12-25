@@ -247,7 +247,7 @@ impl<K: Kind, T: Default, const N: usize> Arena<K, T, N> {
     /// -- so all of that filled a buffer that is dropped on the next line.
     ///
     /// Leaving the old value in the slot is sound because nothing can reach it:
-    /// the slot's generation now carries [`FREE`], which no handle can equal,
+    /// the slot's generation now carries `FREE`, which no handle can equal,
     /// and `try_insert` overwrites the value before handing out a new handle.
     /// It is the same argument [`Arena::remove`]'s own doc makes about the
     /// generation bump, applied to the value as well.

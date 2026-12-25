@@ -22,7 +22,7 @@ pub trait Port {
     ///
     /// # Why this exists
     ///
-    /// [`Kernel::port_yield`] calls `switch_context`, which moves
+    /// `Kernel::port_yield` calls `switch_context`, which moves
     /// `current`. On a **stackless** kernel that IS the switch: no task owns
     /// a stack, so changing which task the runner steps next is the whole
     /// of it, and every architecture the conformance corpus runs on depends

@@ -35,7 +35,8 @@ pub trait Config {
     const USE_PREEMPTION: bool = true;
     /// `configUSE_TIME_SLICING`.
     const USE_TIME_SLICING: bool = true;
-    /// `configIDLE_SHOULD_YIELD`.
+    /// `configIDLE_SHOULD_YIELD`. **No effect yet**: the kernel does not read
+    /// it.
     const IDLE_SHOULD_YIELD: bool = true;
 
     /// `configUSE_TICK_HOOK`: whether the kernel calls the tick hook from
@@ -48,7 +49,8 @@ pub trait Config {
     /// the branch that only pends the tick.
     const USE_TICK_HOOK: bool = false;
 
-    /// `configUSE_TIMERS`: whether the software timer daemon exists.
+    /// `configUSE_TIMERS`: whether the software timer daemon exists. **No
+    /// effect yet**: the kernel does not read it, and has the daemon.
     const USE_TIMERS: bool = true;
 
     /// `configUSE_QUEUE_SETS`.
@@ -71,9 +73,11 @@ pub trait Config {
     const MESSAGE_LENGTH_BYTES: usize = 4;
     /// `configTASK_NOTIFICATION_ARRAY_ENTRIES`.
     const NOTIFICATION_ARRAY_ENTRIES: usize = 1;
-    /// `configNUM_THREAD_LOCAL_STORAGE_POINTERS`.
+    /// `configNUM_THREAD_LOCAL_STORAGE_POINTERS`. **No effect yet**: the
+    /// kernel does not read it.
     const NUM_TLS_POINTERS: usize = 0;
-    /// `configQUEUE_REGISTRY_SIZE`.
+    /// `configQUEUE_REGISTRY_SIZE`. **No effect yet**: the kernel does not
+    /// read it.
     const QUEUE_REGISTRY_SIZE: usize = 0;
     /// `configTIMER_TASK_PRIORITY`.
     const TIMER_TASK_PRIORITY: u8;
@@ -83,6 +87,10 @@ pub trait Config {
     const TIMER_TASK_STACK_DEPTH: usize;
     /// `configCHECK_FOR_STACK_OVERFLOW`: 0 off, 1 the stack-pointer method,
     /// 2 the pattern method.
+    ///
+    /// **Neither method is implemented.** The kernel does not read this, so no
+    /// value of it, the default included, detects an overflow. It is range
+    /// checked by [`Config::validate`] and nothing more.
     const CHECK_FOR_STACK_OVERFLOW: u8 = 2;
     /// `configNUMBER_OF_CORES`.
     const NUMBER_OF_CORES: u8 = 1;

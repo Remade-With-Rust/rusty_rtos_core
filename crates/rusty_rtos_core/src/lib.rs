@@ -23,11 +23,14 @@
 //! 5. **The config is a type.** [`config::Config`] is `FreeRTOSConfig.h` as
 //!    associated constants; [`config::DefaultConfig`] mirrors the upstream
 //!    template configuration value for value.
-//! 6. **Four seams, traits only.** [`port::Port`], [`heap::Heap`],
-//!    [`trace::Trace`] and [`hooks::Hooks`] are the only way the kernel
-//!    touches a CPU, memory, an observer or the application.
+//! 6. **Four seams, traits only.** [`port::Port`] is how the kernel touches a
+//!    CPU and [`trace::Trace`] an observer. [`heap::Heap`] and
+//!    [`hooks::Hooks`] are declared for memory and the application, and the
+//!    kernel is generic over neither yet: an implementation of them compiles
+//!    and is never called.
 //! 7. **The ISR side is a type.** [`isr::Isr`] is the proof a `*FromISR`
-//!    variant demands; the wrong variant does not compile.
+//!    variant can demand, so that the wrong variant does not compile. The
+//!    kernel does not demand it yet.
 //!
 //! `forbid(unsafe)`. No allocator, no arch, no product type. Feature ladder
 //! `std` ⊃ `alloc` ⊃ core-only; CI holds the bare rungs on Cortex-M and

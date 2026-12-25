@@ -311,7 +311,11 @@ pub type ItemId = u16;
 /// load is two loads, on every step of the sorted insert walk. Measured on
 /// `core-ir` at i686: **-5.12%** for the narrow key alone.
 ///
-/// Sealed by construction: the only implementors are here.
+/// The implementors a kernel needs are here. The trait is NOT sealed, so the
+/// promise is the implementor's: [`ListValue::MAX`] must be the largest value
+/// the type has. The end marker carries it and the ordered walk stops on it
+/// alone, so an item that sorts above it sends that walk round for ever in a
+/// release build (a debug build counts steps and answers an error).
 pub trait ListValue: Copy + Ord + Default + core::fmt::Debug {
     /// `portMAX_DELAY` at this width: sorts last, and is the end marker's
     /// own value.

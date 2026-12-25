@@ -17,7 +17,9 @@ use core::marker::PhantomData;
 use crate::error::{Error, Result};
 use crate::text::Tail;
 
-/// The kinds of kernel object a handle can name. Sealed to the kernel's set.
+/// The kinds of kernel object a handle can name. The kernel's set is the five
+/// below. The trait is not sealed, so another crate may add a kind for an arena
+/// of its own; the kernel takes handles of these five and no others.
 pub trait Kind: Copy + Clone + fmt::Debug + PartialEq + Eq + 'static {
     /// A short name for the trace sink ("task", "queue", ...).
     const NAME: &'static str;

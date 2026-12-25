@@ -1,10 +1,15 @@
 //! The interrupt side as a type.
 //!
 //! FreeRTOS has a `*FromISR` twin of most API calls, and calling the wrong
-//! one is a classic silent bug. In Kairos the ISR variants take an [`Isr`]
-//! token, which only an interrupt entry point constructs, and they hand back
-//! a [`Woken`] — the `pxHigherPriorityTaskWoken` flag — that the port's
-//! `yield_from_isr` consumes. The wrong variant does not compile.
+//! one is a classic silent bug. The types here are what an API needs to make
+//! that a compile error: an ISR variant takes an [`Isr`] token, which only an
+//! interrupt entry point should construct, and hands back a [`Woken`] — the
+//! `pxHigherPriorityTaskWoken` flag — that the port's `yield_from_isr`
+//! consumes.
+//!
+//! It holds for a function that ASKS for the token. The kernel's `*_from_isr`
+//! functions do not yet, and [`Isr::new`] is public, so today calling the
+//! wrong variant still compiles.
 
 /// Proof that the caller runs in interrupt context.
 ///
