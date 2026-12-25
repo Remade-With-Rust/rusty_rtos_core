@@ -13,7 +13,8 @@ use crate::tick::TickWidth;
 ///
 /// A 32-bit target has no 64-bit divide, so `n / by` is a call into the
 /// compiler's runtime even when `by` is a constant. The times a firmware
-/// converts fit in 32 bits, and there the quotient is one multiply.
+/// converts fit in 32 bits, and there the quotient is one multiply. Past
+/// them, [`long_quotient`] divides by hand.
 #[inline]
 pub(crate) const fn quotient(n: u64, by: u32) -> u64 {
     if n <= u32::MAX as u64 {
@@ -23,10 +24,31 @@ pub(crate) const fn quotient(n: u64, by: u32) -> u64 {
             None => 0,
         };
     }
-    match n.checked_div(by as u64) {
-        Some(q) => q,
-        None => 0,
+    long_quotient(n, by)
+}
+
+/// Long division, sixteen bits at a time: what the schoolbook does with a
+/// one-digit divisor. Every step is a 32-bit divide by a constant.
+#[inline]
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "`by` is not zero on any path that divides by it, and a divide by a non-zero u32 cannot overflow; kept as `/` and `%` so the constant reaches the divide"
+)]
+const fn long_quotient(n: u64, by: u32) -> u64 {
+    if by == 0 {
+        return 0;
     }
+    // A remainder is carried in the high half of a word, so it has to fit one.
+    if by > u16::MAX as u32 {
+        return n / by as u64;
+    }
+    let (hi, lo) = ((n >> 32) as u32, n as u32);
+    let (top, rem) = (hi / by, hi % by);
+    let digits = (rem << 16) | (lo >> 16);
+    let (mid, rem) = (digits / by, digits % by);
+    let digits = (rem << 16) | (lo & 0xFFFF);
+    // `rem < by`, so `mid` and the last digit are each below 2^16.
+    ((top as u64) << 32) | ((mid << 16) | (digits / by)) as u64
 }
 
 /// A span of wall time, converted to ticks against a configuration.
