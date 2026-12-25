@@ -34,7 +34,7 @@ struct Slot<T> {
     value: T,
 }
 
-/// The bit that marks a slot FREE. It is bit 16, which is ABOVE the sixteen a
+/// The bit that marks a slot FREE. It is bit 31, which is ABOVE the sixteen a
 /// generation arriving from the C ABI can occupy — `Handle::from_raw` takes its
 /// generation from `raw >> 16` of a `u32`, so no forged handle can ever carry it.
 ///
@@ -57,7 +57,13 @@ struct Slot<T> {
 /// costs flash **+108 B** and `mv` **+10** — minting a handle then needs a
 /// shift and an `or` at every `from_parts`, which outweighs what the
 /// comparison saves. This encoding stays.
-const FREE: u32 = 1 << 16;
+///
+/// Any bit above the sixteen would do, and this one is the SIGN bit: "is this
+/// slot live?" is then one `bltz`/`bgez` on rv32. At bit 16 it was a byte load
+/// or a shift, a mask and a branch, at every slot the insert scan and
+/// `handle_at` look at -- which is once per scheduling decision
+/// (`bench/rv32-kernel`, 2026-12-25: all 34 rows down, `smp_tick` -1.65%).
+const FREE: u32 = 1 << 31;
 
 /// Whether a generation says its slot is live.
 const fn live(generation: u32) -> bool {
