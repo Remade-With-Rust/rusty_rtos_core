@@ -107,6 +107,12 @@ impl Duration {
     pub fn to_ticks<C: Config>(self) -> u64 {
         let hz = u64::from(C::TICK_RATE_HZ);
         let max = <C::Tick as TickWidth>::MAX;
+        // At a rate that divides a million, a tick is a whole number of
+        // microseconds and one division says it all.
+        let per_tick = 1_000_000u32.checked_div(C::TICK_RATE_HZ).unwrap_or(0);
+        if per_tick.wrapping_mul(C::TICK_RATE_HZ) == 1_000_000 {
+            return quotient(self.micros, per_tick).min(max);
+        }
         // micros * hz / 1_000_000, without overflowing on the way.
         let whole_secs = quotient(self.micros, 1_000_000);
         // Below a million, so the low halves alone give it.
