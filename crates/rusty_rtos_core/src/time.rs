@@ -40,6 +40,11 @@ const fn long_quotient(n: u64, by: u32) -> u64 {
     }
     // A remainder is carried in the high half of a word, so it has to fit one.
     if by > u16::MAX as u32 {
+        // A million is a thousand thousands, and a floor of a floor is the
+        // floor of the whole.
+        if by % 1000 == 0 && by / 1000 <= u16::MAX as u32 {
+            return long_quotient(long_quotient(n, 1000), by / 1000);
+        }
         return n / by as u64;
     }
     let (hi, lo) = ((n >> 32) as u32, n as u32);
@@ -92,7 +97,7 @@ impl Duration {
     /// The span in whole milliseconds, floored.
     #[must_use]
     pub const fn as_millis(self) -> u64 {
-        self.micros / 1000
+        quotient(self.micros, 1000)
     }
 
     /// The span in ticks of `C`, floored like `pdMS_TO_TICKS`, saturating at
@@ -103,10 +108,14 @@ impl Duration {
         let hz = u64::from(C::TICK_RATE_HZ);
         let max = <C::Tick as TickWidth>::MAX;
         // micros * hz / 1_000_000, without overflowing on the way.
-        let whole_secs = self.micros / 1_000_000;
-        let rem_micros = self.micros % 1_000_000;
+        let whole_secs = quotient(self.micros, 1_000_000);
+        // Below a million, so the low halves alone give it.
+        let rem_micros =
+            (self.micros as u32).wrapping_sub((whole_secs as u32).wrapping_mul(1_000_000));
         let from_secs = whole_secs.checked_mul(hz);
-        let from_rem = rem_micros.checked_mul(hz).map(|n| n / 1_000_000);
+        let from_rem = u64::from(rem_micros)
+            .checked_mul(hz)
+            .map(|n| quotient(n, 1_000_000));
         match (from_secs, from_rem) {
             (Some(a), Some(b)) => a.saturating_add(b).min(max),
             _ => max,
