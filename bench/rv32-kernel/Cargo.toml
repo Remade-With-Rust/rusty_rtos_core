@@ -1,0 +1,42 @@
+# rv32 instruction rows: exact retired-instruction counts under QEMU.
+# Its own workspace, like every bench here. Run it with ./run.sh.
+#
+# INTEGRATION: this crate under the real kernel. It needs `rusty_rtos_kernel` and
+# `rusty_rtos_port` checked out beside this repository (the Kairos umbrella's
+# layout); nothing in the workspace depends on it. The rows are the kernel
+# repo's own `bench/rv32-ir`, copied so that a change HERE is priced by them.
+# The kernel runs on the SHIPPED RISC-V port with a silent trace sink.
+[package]
+name = "rv32-kernel"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+rusty_rtos_kernel-core = { path = "../../../rusty_rtos_kernel/crates/rusty_rtos_kernel-core", default-features = false }
+rusty_rtos_core = { path = "../../crates/rusty_rtos_core", default-features = false }
+rusty_rtos_port-riscv = { path = "../../../rusty_rtos_port/crates/rusty_rtos_port-riscv", default-features = false }
+riscv-rt = "0.12"
+riscv = { version = "0.12", features = ["critical-section-single-hart"] }
+riscv-semihosting = "0.1"
+panic-halt = "1"
+
+[features]
+# A corpus small enough for the traced census (QEMU logs every block).
+tiny = []
+
+# -O2, one codegen unit, no LTO: the tick-work cell's profile, and the
+# boundary a downstream crate gets by default.
+[profile.release]
+opt-level = 2
+lto = false
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"
+
+# This checkout, so the kernel and the port share one core crate.
+[patch.crates-io]
+rusty_rtos_core = { path = "../../crates/rusty_rtos_core" }
+
+[workspace]
