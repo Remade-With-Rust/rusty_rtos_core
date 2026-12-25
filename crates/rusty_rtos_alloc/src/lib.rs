@@ -147,6 +147,15 @@ mod tests {
         // `GlobalAlloc::realloc`'s entry; 2.6.0 adds `core::alloc::Allocator`
         // behind a new, opt-in `allocator-api` feature. Moved with the
         // 2026-11-22 house-pins rollout.
-        assert_eq!(super::VERSION, "2.6.0");
+        //
+        // 2.8.0 (2026-12-24), via 2.7.0 and 2.7.1 -- no change to the API this
+        // seam re-exports. 2.7.1 fixes a Windows leak that reaches a hosted
+        // deliverable: a thread that allocated while it was exiting left its
+        // heap registered and committed. It also fixes a double teardown after
+        // an explicit `mi_thread_done`. 2.8.0 takes blocks of 1 KiB to 64 KiB
+        // off the general path, and arms an arena's delayed purge after the
+        // segment is free, so a purge pass can no longer skip it. Needs Rust
+        // 1.88, as 2.6.0 already did; this crate's `rust-version` now says so.
+        assert_eq!(super::VERSION, "2.8.0");
     }
 }
