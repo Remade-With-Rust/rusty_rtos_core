@@ -61,6 +61,12 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// know; the bump discipline is the mission plan's §2.5.
 pub const FORMAT_VERSION: u16 = 1;
 
+/// The README's example, compiled and run by `cargo test`: it is this crate's
+/// front page, and nothing else would notice it going stale.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct Readme;
+
 /// The names a kernel, a port or a firmware wants in scope.
 pub mod prelude {
     pub use crate::arena::Arena;
