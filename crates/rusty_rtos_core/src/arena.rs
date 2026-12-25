@@ -15,28 +15,26 @@ use core::fmt;
 use crate::error::{Error, Result};
 use crate::handle::{Handle, Kind};
 
-/// One slot: its generation (odd while occupied, even while free, never
-/// zero after the first use so a live handle never has generation 0).
-/// One slot. Liveness is the GENERATION'S PARITY, not a discriminant.
+/// One slot. Liveness is a BIT OF THE GENERATION ([`FREE`]), not a
+/// discriminant.
 ///
-/// `insert` makes an even generation odd and `remove` makes it even again —
-/// the arena has always maintained that, and said so — so the `Option` that
-/// used to wrap the value was carrying a fact the generation already had. It
-/// cost a tag plus its alignment padding on every slot of every arena: a
-/// 40-byte `Timer` sat in a 56-byte slot, and now sits in 48.
+/// The `Option` that used to wrap the value carried a fact the generation can
+/// carry itself, and cost a tag plus its alignment padding on every slot of
+/// every arena: a 40-byte `Timer` sat in a 56-byte slot, and now sits in 48.
 ///
-/// `forbid(unsafe_code)` means a free slot still has to hold a real `T`, so
-/// it holds `T::default()`. Nothing ever reads it: every path to a value goes
-/// through a generation test first, and a free slot's generation is even
-/// while every handle ever issued carries an odd one.
+/// `forbid(unsafe_code)` means a free slot still has to hold a real `T`: the
+/// `T::default()` it was built with, or what [`Arena::discard`] left behind.
+/// Nothing ever reads it: every path to a value goes through a generation test
+/// first, and no handle can carry [`FREE`].
 struct Slot<T> {
     generation: u32,
     value: T,
 }
 
 /// The bit that marks a slot FREE. It is bit 31, which is ABOVE the sixteen a
-/// generation arriving from the C ABI can occupy — `Handle::from_raw` takes its
-/// generation from `raw >> 16` of a `u32`, so no forged handle can ever carry it.
+/// generation in a handle can occupy — `Handle::from_raw` takes its generation from
+/// `raw >> 16` of a `u32` and `Handle::from_parts` masks the one it is given, so no
+/// forged handle can ever carry it.
 ///
 /// That is the whole trick. The old encoding put liveness in the generation's
 /// PARITY: free slots even, live slots odd, every issued handle odd. It worked,
@@ -165,7 +163,7 @@ impl<K: Kind, T: Default, const N: usize> Arena<K, T, N> {
         // the count is below `N`.
         self.len = self.len.wrapping_add(1);
         // `index < N <= MAX_INDEX`, so the conversion cannot truncate.
-        Ok(Handle::from_parts(index as u32, generation))
+        Ok(Handle::minted(index as u32, generation))
     }
 
     /// The object `handle` names.
@@ -237,9 +235,6 @@ impl<K: Kind, T: Default, const N: usize> Arena<K, T, N> {
         Ok(&mut slot.value)
     }
 
-    /// Remove the object `handle` names, invalidating the handle and every
-    /// copy of it.
-    #[must_use]
     /// Free the slot `handle` names without handing the value back.
     ///
     /// Same state change as [`Arena::remove`] -- `FREE` set, `len`
@@ -263,6 +258,7 @@ impl<K: Kind, T: Default, const N: usize> Arena<K, T, N> {
     /// where `remove` ran it, and for plain data the whole branch folds away.
     ///
     /// Returns whether a live object was there.
+    #[must_use]
     pub fn discard(&mut self, handle: Handle<K>) -> bool {
         let Some(slot) = self.slots.get_mut(handle.index() as usize) else {
             return false;
@@ -280,7 +276,8 @@ impl<K: Kind, T: Default, const N: usize> Arena<K, T, N> {
         true
     }
 
-    /// Take the value out and free its slot, if `handle` still names it.
+    /// Take the value out and free its slot, if `handle` still names it,
+    /// invalidating the handle and every copy of it.
     ///
     /// `None` for a handle that is stale, forged or already removed -- and the
     /// slot's generation moves on, so no copy of this handle resolves again.
@@ -308,7 +305,7 @@ impl<K: Kind, T: Default, const N: usize> Arena<K, T, N> {
             .iter()
             .enumerate()
             .filter(|(_, s)| live(s.generation))
-            .map(|(i, s)| (Handle::from_parts(i as u32, s.generation), &s.value))
+            .map(|(i, s)| (Handle::minted(i as u32, s.generation), &s.value))
     }
 
     /// Every live `(handle, object)` in slot order, mutably.
@@ -317,14 +314,14 @@ impl<K: Kind, T: Default, const N: usize> Arena<K, T, N> {
             .iter_mut()
             .enumerate()
             .filter(|(_, s)| live(s.generation))
-            .map(|(i, s)| (Handle::from_parts(i as u32, s.generation), &mut s.value))
+            .map(|(i, s)| (Handle::minted(i as u32, s.generation), &mut s.value))
     }
 
     /// The handle of the object at slot `index`, if live.
     #[must_use]
     pub fn handle_at(&self, index: u16) -> Option<Handle<K>> {
         let slot = self.slots.get(usize::from(index))?;
-        live(slot.generation).then(|| Handle::from_parts(index as u32, slot.generation))
+        live(slot.generation).then(|| Handle::minted(index as u32, slot.generation))
     }
 }
 
@@ -386,6 +383,32 @@ mod tests {
         );
         assert_eq!(a.resolve(Handle::from_parts(1, 1)), Err(Error::Gone));
         assert!(!a.contains(Handle::from_parts(0, 1)));
+    }
+
+    /// The same promise for the other public constructor. `from_parts` takes a
+    /// whole `u32`, so it could name the free marker itself: such a handle
+    /// resolved on an EMPTY arena, and discarding it took the count below zero.
+    #[test]
+    fn a_handle_from_parts_cannot_name_a_free_slot_either() {
+        let mut a = Tasks::new();
+        // Slot 0 used and freed, slot 1 live, slot 2 never used.
+        let freed = a.insert(1).unwrap();
+        a.insert(2).unwrap();
+        a.remove(freed).unwrap();
+        for index in [0, 2] {
+            for counter in 0..4 {
+                for bit in 16..u32::BITS {
+                    let h = Handle::<Task>::from_parts(index, (1 << bit) | counter);
+                    assert_eq!(a.get(h), None, "{h:?}");
+                    assert_eq!(a.get_mut(h), None, "{h:?}");
+                    assert!(a.resolve(h).is_err(), "{h:?}");
+                    assert!(a.resolve_mut(h).is_err(), "{h:?}");
+                    assert_eq!(a.remove(h), None, "{h:?}");
+                    assert!(!a.discard(h), "{h:?}");
+                    assert_eq!(a.len(), 1, "{h:?}");
+                }
+            }
+        }
     }
 
     /// The invariant that replaced `Handle::from_raw`'s parity normalisation.

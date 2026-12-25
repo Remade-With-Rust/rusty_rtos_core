@@ -103,8 +103,18 @@ impl<K: Kind> Handle<K> {
 
     /// A handle for `index` at `generation`. The arena is the only intended
     /// caller; a generation of zero yields the null handle.
+    ///
+    /// A generation is sixteen bits, as in [`Handle::to_raw`], and the rest of
+    /// the word is dropped: the arena marks a free slot up there, and a handle
+    /// that could carry the mark would resolve to one.
     #[must_use]
     pub const fn from_parts(index: u32, generation: u32) -> Self {
+        Self::minted(index, generation & 0xFFFF)
+    }
+
+    /// [`Handle::from_parts`] for a generation that is already sixteen bits:
+    /// a live slot's own, or the top half of a raw handle.
+    pub(crate) const fn minted(index: u32, generation: u32) -> Self {
         Self {
             index,
             generation,
@@ -148,7 +158,7 @@ impl<K: Kind> Handle<K> {
         // sixteen this function can produce, so `resolve`'s plain comparison
         // rejects every free slot by itself -- worth 26 `andi` in the FFI
         // wrappers, and it doubles the generation space besides.
-        Self::from_parts(raw & 0xFFFF, raw >> 16)
+        Self::minted(raw & 0xFFFF, raw >> 16)
     }
 
     /// This handle, or [`Error::InvalidHandle`] if it is null.
@@ -231,7 +241,7 @@ mod tests {
         use std::format;
         assert_eq!(format!("{:?}", TaskHandle::NULL), "task:null");
         assert_eq!(format!("{}", QueueHandle::from_parts(9, 0)), "queue:null");
-        let mut edges = std::vec![0, u32::MAX, u32::MAX.wrapping_sub(1)];
+        let mut edges = std::vec![0, 0xFFFF, u32::MAX, u32::MAX.wrapping_sub(1)];
         let mut ten = 1u32;
         while let Some(next) = ten.checked_mul(10) {
             edges.extend([ten, next.wrapping_sub(1)]);
@@ -239,7 +249,7 @@ mod tests {
         }
         edges.push(ten);
         for &index in &edges {
-            for &generation in edges.iter().filter(|&&g| g != 0) {
+            for &generation in edges.iter().filter(|&&g| g != 0 && g <= 0xFFFF) {
                 let h = StreamBufferHandle::from_parts(index, generation);
                 let want = format!("stream-buffer:{index}@{generation}");
                 assert_eq!(format!("{h}"), want);
