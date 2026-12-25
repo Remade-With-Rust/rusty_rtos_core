@@ -650,8 +650,12 @@ impl<V: ListValue, const N: usize, const L: usize> ListsOf<V, N, L> {
             None => self.item(item)?.value,
         };
         let end = Self::end_of(list);
-        let (before, after) = if value == Self::MAX_VALUE {
-            (self.at(end).prev, end)
+        let tail = self.at(end).prev;
+        // An empty list needs no walk: an event list with nobody waiting and
+        // a timer list with nothing due are the usual ones, and the walk
+        // would set up its registers to read the marker and stop.
+        let (before, after) = if value == Self::MAX_VALUE || tail == end {
+            (tail, end)
         } else {
             // Walk while the NEXT node's value is <= ours. The marker
             // carries `MAX_VALUE`, so this stops there at the latest and
@@ -1475,20 +1479,26 @@ mod tests {
     fn insert_sorted_agrees_with_insert_as_a_list_empties_and_refills() {
         let mut fast = Lists::<16, 2>::new();
         let mut walk = Lists::<16, 2>::new();
+        // What both must be: a sorted vector, later equals after earlier.
+        let mut model: Vec<(u64, u16)> = Vec::new();
         for step in 0_u16..200 {
             let item = step * 5 % 6;
             let value = u64::from(step * 7 % 11);
             if fast.container(item).unwrap().is_some() {
-                assert_eq!(fast.remove(item), walk.remove(item));
+                model.retain(|&(_, i)| i != item);
+                assert_eq!(fast.remove(item), Ok(model.len()));
+                assert_eq!(walk.remove(item), Ok(model.len()));
             } else {
                 // `u64::MAX` is the marker's own value: the tie to get wrong.
                 let value = if value == 10 { u64::MAX } else { value };
-                assert_eq!(
-                    fast.insert_sorted(0, item, value),
-                    walk.insert(0, item, value)
-                );
+                let at = model.partition_point(|&(v, _)| v <= value);
+                model.insert(at, (value, item));
+                assert_eq!(fast.insert_sorted(0, item, value), Ok(()));
+                assert_eq!(walk.insert(0, item, value), Ok(()));
             }
-            assert_eq!(order(&fast, 0), order(&walk, 0), "step {step}");
+            let want: Vec<u16> = model.iter().map(|&(_, i)| i).collect();
+            assert_eq!(order(&fast, 0), want, "step {step}");
+            assert_eq!(order(&walk, 0), want, "step {step}");
             assert_eq!(fast.next_round_robin(0), walk.next_round_robin(0));
         }
         // And the refusals are the same from an empty list.
