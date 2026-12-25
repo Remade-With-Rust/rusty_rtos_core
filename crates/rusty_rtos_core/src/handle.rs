@@ -109,7 +109,11 @@ impl<K: Kind> Handle<K> {
     /// that could carry the mark would resolve to one.
     #[must_use]
     pub const fn from_parts(index: u32, generation: u32) -> Self {
-        Self::minted(index, generation & 0xFFFF)
+        let generation = generation & 0xFFFF;
+        if generation == 0 {
+            return Self::NULL;
+        }
+        Self::minted(index, generation)
     }
 
     /// [`Handle::from_parts`] for a generation that is already sixteen bits:
@@ -231,6 +235,20 @@ mod tests {
         assert!(TaskHandle::from_raw(0).is_null());
         assert_eq!(TaskHandle::NULL.non_null(), Err(Error::InvalidHandle));
         assert_eq!(h.non_null(), Ok(h));
+    }
+
+    /// "A generation of zero yields the null handle": THE null handle, equal
+    /// to `NULL` and `0` to C, whatever index came with it.
+    #[test]
+    fn a_zero_generation_is_the_null_handle_itself() {
+        for index in [0, 9, TaskHandle::MAX_INDEX, 0x0001_0003, u32::MAX] {
+            for generation in [0, 0x1_0000, 1 << 31] {
+                let h = TaskHandle::from_parts(index, generation);
+                assert!(h.is_null(), "{index} {generation}");
+                assert_eq!(h, TaskHandle::NULL, "{index} {generation}");
+                assert_eq!(h.to_raw(), 0, "{index} {generation}");
+            }
+        }
     }
 
     /// The text is the one `write!("{}:{}@{}")` printed, at every length of
