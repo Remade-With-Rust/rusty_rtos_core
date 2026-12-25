@@ -903,9 +903,12 @@ impl<V: ListValue, const N: usize, const L: usize> ListsOf<V, N, L> {
     ///
     /// [`Error::InvalidArgument`] if `list` names no list.
     pub fn head(&self, list: ListId) -> Result<Option<ItemId>> {
-        let len = self.list_meta(list)?.len;
+        // The links answer for the count: a list is empty exactly when its
+        // marker is its own `next`. (On x86-64 this once cost 3.7%, because
+        // `iter` was built from `head` AND `len`; it no longer is.)
+        let _ = self.list_meta(list)?;
         let first = self.at(Self::end_of(list)).next;
-        Ok((len > 0 && !Self::is_end(first)).then_some(first))
+        Ok((!Self::is_end(first)).then_some(first))
     }
 
     /// The first item's value, or [`ListsOf::MAX_VALUE`] when empty.
