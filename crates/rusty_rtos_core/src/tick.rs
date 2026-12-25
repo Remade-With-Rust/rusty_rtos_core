@@ -80,7 +80,10 @@ impl<W: TickWidth> Tick<W> {
     /// The count as a number.
     #[must_use]
     pub const fn get(self) -> u64 {
-        self.raw
+        // Every constructor masked it, so this changes nothing -- except that
+        // the compiler now knows it too, and compares, stores and prints a
+        // 32-bit tick without its high word.
+        self.raw & W::MAX
     }
 
     /// The width in bits.
