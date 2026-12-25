@@ -10,6 +10,8 @@
 use core::fmt;
 use core::marker::PhantomData;
 
+use crate::text::Tail;
+
 mod sealed {
     pub trait Sealed {}
 }
@@ -134,13 +136,23 @@ impl<W: TickWidth> Default for Tick<W> {
 
 impl<W: TickWidth> fmt::Debug for Tick<W> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Tick<{}>({})", W::BITS, self.raw)
+        let mut t = Tail::new();
+        t.byte(b')');
+        t.long_number(self.raw);
+        t.byte(b'(');
+        t.byte(b'>');
+        t.number(W::BITS);
+        t.byte(b'<');
+        f.write_str("Tick")?;
+        f.write_str(t.as_str())
     }
 }
 
 impl<W: TickWidth> fmt::Display for Tick<W> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.raw)
+        let mut t = Tail::new();
+        t.long_number(self.raw);
+        f.write_str(t.as_str())
     }
 }
 
@@ -180,6 +192,32 @@ mod tests {
             Tick::<Bits64>::ZERO.checked_add(u64::MAX).map(Tick::get),
             Some(u64::MAX)
         );
+    }
+
+    /// The text is the number's own, at every length and past 32 bits, and a
+    /// width on the outside still pads nothing.
+    #[test]
+    fn a_tick_prints_as_its_number() {
+        extern crate std;
+        use std::format;
+        let mut n = 1u64;
+        let mut edges = std::vec![0, u64::from(u32::MAX), u64::MAX];
+        while let Some(next) = n.checked_mul(10) {
+            edges.extend([n, next.wrapping_sub(1), next.wrapping_add(10_001)]);
+            n = next;
+        }
+        edges.extend((0..64).flat_map(|b| {
+            let p = 1u64 << b;
+            [p, p.wrapping_sub(1)]
+        }));
+        for n in edges {
+            let t = Tick::<Bits64>::new(n);
+            assert_eq!(format!("{t}"), format!("{n}"));
+            assert_eq!(format!("{t:?}"), format!("Tick<64>({n})"));
+            assert_eq!(format!("{t:>40}"), format!("{n}"));
+            let t = Tick::<Bits16>::new(n);
+            assert_eq!(format!("{t:?}"), format!("Tick<16>({})", t.get()));
+        }
     }
 
     #[test]

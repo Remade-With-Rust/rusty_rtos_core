@@ -4,6 +4,8 @@
 //! costs an argument table, a dynamic call and `Formatter::pad_integral`; here
 //! the whole piece is laid out in one small buffer and handed over once.
 
+use crate::time::quotient;
+
 /// Room for the longest piece this crate prints, rounded up to a power of two
 /// so that a masked index needs no bounds check.
 const ROOM: usize = 32;
@@ -43,6 +45,23 @@ impl Tail {
                 return;
             }
         }
+    }
+
+    /// As [`Tail::number`], for a tick count.
+    pub(crate) const fn long_number(&mut self, mut n: u64) {
+        // Four digits at a time until the rest fits a word.
+        while n > u32::MAX as u64 {
+            let rest = quotient(n, 10_000);
+            let mut four = (n as u32).wrapping_sub((rest as u32).wrapping_mul(10_000));
+            let mut left = 4;
+            while left > 0 {
+                self.byte(b'0'.wrapping_add((four % 10) as u8));
+                four /= 10;
+                left = u8::wrapping_sub(left, 1);
+            }
+            n = rest;
+        }
+        self.number(n as u32);
     }
 
     /// The text.
