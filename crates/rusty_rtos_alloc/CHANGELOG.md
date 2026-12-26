@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.10](https://github.com/Remade-With-Rust/rusty_rtos_core/compare/rusty_rtos_alloc-v0.2.9...rusty_rtos_alloc-v0.2.10) - 2026-12-26
+
+### Other
+
+- 17 instruction cuts in lists, arena, time and text, and five fixes ([#21](https://github.com/Remade-With-Rust/rusty_rtos_core/pull/21))
+
 ## [0.2.9](https://github.com/Remade-With-Rust/rusty_rtos_core/compare/rusty_rtos_alloc-v0.2.8...rusty_rtos_alloc-v0.2.9) - 2026-12-25
 
 ### Other
