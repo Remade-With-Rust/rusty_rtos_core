@@ -95,7 +95,7 @@ ESP32-S3, with a byte-identical schedule digest in both arms of each.
 
 ```rust
 use rusty_rtos_core::config::Config;
-use rusty_rtos_core::handle::{Handle, TaskKind};
+use rusty_rtos_core::handle::{Handle, Task};
 use rusty_rtos_core::tick::{Bits32, Tick};
 
 // `FreeRTOSConfig.h`, as a trait. The geometry is declared, not allocated.
@@ -116,15 +116,15 @@ impl Config for MyConfig {
 
 fn main() {
     // A tick wraps the way `xTickCount` wraps, at the width you chose.
-    let t: Tick<Bits32> = Tick::from_raw(u32::MAX as u64);
-    assert_eq!(t.wrapping_add(2).raw(), 1);
+    let t: Tick<Bits32> = Tick::new(u64::from(u32::MAX));
+    assert_eq!(t.wrapping_add(2).get(), 1);
 
     // A handle is an index plus a generation, so a stale one is detectable
     // rather than dangling. This is the property that removes a whole class
     // of use-after-free from the kernel above.
-    let h: Handle<TaskKind> = Handle::new(3, 1);
+    let h: Handle<Task> = Handle::from_parts(3, 1);
     assert_eq!(h.index(), 3);
-    assert_ne!(h, Handle::new(3, 2)); // same slot, older generation
+    assert_ne!(h, Handle::from_parts(3, 2)); // same slot, used again since
 }
 ```
 

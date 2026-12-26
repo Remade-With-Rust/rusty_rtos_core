@@ -23,11 +23,14 @@
 //! 5. **The config is a type.** [`config::Config`] is `FreeRTOSConfig.h` as
 //!    associated constants; [`config::DefaultConfig`] mirrors the upstream
 //!    template configuration value for value.
-//! 6. **Four seams, traits only.** [`port::Port`], [`heap::Heap`],
-//!    [`trace::Trace`] and [`hooks::Hooks`] are the only way the kernel
-//!    touches a CPU, memory, an observer or the application.
+//! 6. **Four seams, traits only.** [`port::Port`] is how the kernel touches a
+//!    CPU and [`trace::Trace`] an observer. [`heap::Heap`] and
+//!    [`hooks::Hooks`] are declared for memory and the application, and the
+//!    kernel is generic over neither yet: an implementation of them compiles
+//!    and is never called.
 //! 7. **The ISR side is a type.** [`isr::Isr`] is the proof a `*FromISR`
-//!    variant demands; the wrong variant does not compile.
+//!    variant can demand, so that the wrong variant does not compile. The
+//!    kernel does not demand it yet.
 //!
 //! `forbid(unsafe)`. No allocator, no arch, no product type. Feature ladder
 //! `std` ⊃ `alloc` ⊃ core-only; CI holds the bare rungs on Cortex-M and
@@ -46,6 +49,7 @@ pub mod isr;
 pub mod list;
 pub mod port;
 pub mod priority;
+mod text;
 pub mod tick;
 pub mod time;
 pub mod trace;
@@ -59,6 +63,12 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// format, the C ABI struct layouts). Readers refuse a version they do not
 /// know; the bump discipline is the mission plan's §2.5.
 pub const FORMAT_VERSION: u16 = 1;
+
+/// The README's example, compiled and run by `cargo test`: it is this crate's
+/// front page, and nothing else would notice it going stale.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct Readme;
 
 /// The names a kernel, a port or a firmware wants in scope.
 pub mod prelude {

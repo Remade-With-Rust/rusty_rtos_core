@@ -15,8 +15,11 @@ use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 
 use crate::error::{Error, Result};
+use crate::text::Tail;
 
-/// The kinds of kernel object a handle can name. Sealed to the kernel's set.
+/// The kinds of kernel object a handle can name. The kernel's set is the five
+/// below. The trait is not sealed, so another crate may add a kind for an arena
+/// of its own; the kernel takes handles of these five and no others.
 pub trait Kind: Copy + Clone + fmt::Debug + PartialEq + Eq + 'static {
     /// A short name for the trace sink ("task", "queue", ...).
     const NAME: &'static str;
@@ -102,8 +105,22 @@ impl<K: Kind> Handle<K> {
 
     /// A handle for `index` at `generation`. The arena is the only intended
     /// caller; a generation of zero yields the null handle.
+    ///
+    /// A generation is sixteen bits, as in [`Handle::to_raw`], and the rest of
+    /// the word is dropped: the arena marks a free slot up there, and a handle
+    /// that could carry the mark would resolve to one.
     #[must_use]
     pub const fn from_parts(index: u32, generation: u32) -> Self {
+        let generation = generation & 0xFFFF;
+        if generation == 0 {
+            return Self::NULL;
+        }
+        Self::minted(index, generation)
+    }
+
+    /// [`Handle::from_parts`] for a generation that is already sixteen bits:
+    /// a live slot's own, or the top half of a raw handle.
+    pub(crate) const fn minted(index: u32, generation: u32) -> Self {
         Self {
             index,
             generation,
@@ -147,7 +164,7 @@ impl<K: Kind> Handle<K> {
         // sixteen this function can produce, so `resolve`'s plain comparison
         // rejects every free slot by itself -- worth 26 `andi` in the FFI
         // wrappers, and it doubles the generation space besides.
-        Self::from_parts(raw & 0xFFFF, raw >> 16)
+        Self::minted(raw & 0xFFFF, raw >> 16)
     }
 
     /// This handle, or [`Error::InvalidHandle`] if it is null.
@@ -188,11 +205,16 @@ impl<K: Kind> Default for Handle<K> {
 }
 impl<K: Kind> fmt::Debug for Handle<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(K::NAME)?;
         if self.is_null() {
-            write!(f, "{}:null", K::NAME)
-        } else {
-            write!(f, "{}:{}@{}", K::NAME, self.index, self.generation)
+            return f.write_str(":null");
         }
+        let mut t = Tail::new();
+        t.number(self.generation);
+        t.byte(b'@');
+        t.number(self.index);
+        t.byte(b':');
+        f.write_str(t.as_str())
     }
 }
 impl<K: Kind> fmt::Display for Handle<K> {
@@ -215,6 +237,46 @@ mod tests {
         assert!(TaskHandle::from_raw(0).is_null());
         assert_eq!(TaskHandle::NULL.non_null(), Err(Error::InvalidHandle));
         assert_eq!(h.non_null(), Ok(h));
+    }
+
+    /// "A generation of zero yields the null handle": THE null handle, equal
+    /// to `NULL` and `0` to C, whatever index came with it.
+    #[test]
+    fn a_zero_generation_is_the_null_handle_itself() {
+        for index in [0, 9, TaskHandle::MAX_INDEX, 0x0001_0003, u32::MAX] {
+            for generation in [0, 0x1_0000, 1 << 31] {
+                let h = TaskHandle::from_parts(index, generation);
+                assert!(h.is_null(), "{index} {generation}");
+                assert_eq!(h, TaskHandle::NULL, "{index} {generation}");
+                assert_eq!(h.to_raw(), 0, "{index} {generation}");
+            }
+        }
+    }
+
+    /// The text is the one `write!("{}:{}@{}")` printed, at every length of
+    /// either number, and a width on the outside still pads nothing.
+    #[test]
+    fn a_handle_prints_as_kind_index_and_generation() {
+        extern crate std;
+        use std::format;
+        assert_eq!(format!("{:?}", TaskHandle::NULL), "task:null");
+        assert_eq!(format!("{}", QueueHandle::from_parts(9, 0)), "queue:null");
+        let mut edges = std::vec![0, 0xFFFF, u32::MAX, u32::MAX.wrapping_sub(1)];
+        let mut ten = 1u32;
+        while let Some(next) = ten.checked_mul(10) {
+            edges.extend([ten, next.wrapping_sub(1)]);
+            ten = next;
+        }
+        edges.push(ten);
+        for &index in &edges {
+            for &generation in edges.iter().filter(|&&g| g != 0 && g <= 0xFFFF) {
+                let h = StreamBufferHandle::from_parts(index, generation);
+                let want = format!("stream-buffer:{index}@{generation}");
+                assert_eq!(format!("{h}"), want);
+                assert_eq!(format!("{h:?}"), want);
+                assert_eq!(format!("{h:>60}"), want);
+            }
+        }
     }
 
     #[test]

@@ -11,6 +11,7 @@
 
 use crate::error::{Error, Result};
 use crate::tick::{Bits32, TickWidth};
+use crate::time::quotient;
 
 /// The kernel configuration, as constants a type carries.
 ///
@@ -34,7 +35,8 @@ pub trait Config {
     const USE_PREEMPTION: bool = true;
     /// `configUSE_TIME_SLICING`.
     const USE_TIME_SLICING: bool = true;
-    /// `configIDLE_SHOULD_YIELD`.
+    /// `configIDLE_SHOULD_YIELD`. **No effect yet**: the kernel does not read
+    /// it.
     const IDLE_SHOULD_YIELD: bool = true;
 
     /// `configUSE_TICK_HOOK`: whether the kernel calls the tick hook from
@@ -47,7 +49,8 @@ pub trait Config {
     /// the branch that only pends the tick.
     const USE_TICK_HOOK: bool = false;
 
-    /// `configUSE_TIMERS`: whether the software timer daemon exists.
+    /// `configUSE_TIMERS`: whether the software timer daemon exists. **No
+    /// effect yet**: the kernel does not read it, and has the daemon.
     const USE_TIMERS: bool = true;
 
     /// `configUSE_QUEUE_SETS`.
@@ -70,9 +73,11 @@ pub trait Config {
     const MESSAGE_LENGTH_BYTES: usize = 4;
     /// `configTASK_NOTIFICATION_ARRAY_ENTRIES`.
     const NOTIFICATION_ARRAY_ENTRIES: usize = 1;
-    /// `configNUM_THREAD_LOCAL_STORAGE_POINTERS`.
+    /// `configNUM_THREAD_LOCAL_STORAGE_POINTERS`. **No effect yet**: the
+    /// kernel does not read it.
     const NUM_TLS_POINTERS: usize = 0;
-    /// `configQUEUE_REGISTRY_SIZE`.
+    /// `configQUEUE_REGISTRY_SIZE`. **No effect yet**: the kernel does not
+    /// read it.
     const QUEUE_REGISTRY_SIZE: usize = 0;
     /// `configTIMER_TASK_PRIORITY`.
     const TIMER_TASK_PRIORITY: u8;
@@ -82,6 +87,10 @@ pub trait Config {
     const TIMER_TASK_STACK_DEPTH: usize;
     /// `configCHECK_FOR_STACK_OVERFLOW`: 0 off, 1 the stack-pointer method,
     /// 2 the pattern method.
+    ///
+    /// **Neither method is implemented.** The kernel does not read this, so no
+    /// value of it, the default included, detects an overflow. It is range
+    /// checked by [`Config::validate`] and nothing more.
     const CHECK_FOR_STACK_OVERFLOW: u8 = 2;
     /// `configNUMBER_OF_CORES`.
     const NUMBER_OF_CORES: u8 = 1;
@@ -194,21 +203,50 @@ pub trait Config {
     /// at the tick width's maximum.
     #[must_use]
     fn ms_to_ticks(ms: u64) -> u64 {
+        let max = <Self::Tick as TickWidth>::MAX;
         let hz = u64::from(Self::TICK_RATE_HZ);
-        let ticks = ms
-            .checked_mul(hz)
-            .map_or(<Self::Tick as TickWidth>::MAX, |n| n / 1000);
-        ticks.min(<Self::Tick as TickWidth>::MAX)
+        // The rate is a constant, so each configuration compiles one of the
+        // three arms below. At a rate that is a multiple of 1000, or divides
+        // it, the multiply by `hz` and the divide by 1000 are one step.
+        let per_ms = Self::TICK_RATE_HZ / 1000;
+        let ms_per_tick = 1000u32.checked_div(Self::TICK_RATE_HZ).unwrap_or(0);
+        let many = per_ms > 0 && per_ms.wrapping_mul(1000) == Self::TICK_RATE_HZ;
+        let few = ms_per_tick.wrapping_mul(Self::TICK_RATE_HZ) == 1000;
+        if many || few {
+            // `ms * hz` past 64 bits saturates. Below a 64-bit tick there is
+            // no need to ask: a product that large is past `max` either way.
+            if max > u64::from(u32::MAX) && ms > u64::MAX.checked_div(hz).unwrap_or(0) {
+                return max;
+            }
+            return if many {
+                ms.saturating_mul(u64::from(per_ms)).min(max)
+            } else {
+                quotient(ms, ms_per_tick).min(max)
+            };
+        }
+        ms.checked_mul(hz)
+            .map_or(max, |n| quotient(n, 1000))
+            .min(max)
     }
 
     /// `pdTICKS_TO_MS(ticks)`: `ticks * 1000 / TICK_RATE_HZ`, floored,
     /// saturating.
     #[must_use]
     fn ticks_to_ms(ticks: u64) -> u64 {
-        let hz = u64::from(Self::TICK_RATE_HZ).max(1);
+        let hz = Self::TICK_RATE_HZ.max(1);
+        // As in `ms_to_ticks`: a tick that is whole milliseconds needs no
+        // division. Past `u64::MAX / 1000` the answer has always saturated.
+        let ms_per_tick = 1000u32.checked_div(hz).unwrap_or(0);
+        if ms_per_tick.wrapping_mul(hz) == 1000 {
+            return if ticks > u64::MAX / 1000 {
+                u64::MAX
+            } else {
+                ticks.wrapping_mul(u64::from(ms_per_tick))
+            };
+        }
         ticks
             .checked_mul(1000)
-            .map_or(u64::MAX, |n| n.checked_div(hz).unwrap_or(0))
+            .map_or(u64::MAX, |n| quotient(n, hz))
     }
 }
 

@@ -4,8 +4,11 @@
 //! `vApplicationMallocFailedHook`, `vApplicationStackOverflowHook`,
 //! `vApplicationDaemonTaskStartupHook` and the sleep-processing macros are
 //! link-time symbols in C, switched on by `configUSE_*_HOOK`. Here they are
-//! methods with no-op defaults on a type the kernel is generic over, so a
-//! firmware implements the ones it wants and forgets none.
+//! methods with no-op defaults on one trait, so a firmware implements the ones
+//! it wants and forgets none.
+//!
+//! **Not wired yet.** The kernel has no parameter to take a [`Hooks`] through,
+//! so nothing calls these: an implementation compiles and never runs.
 
 use crate::handle::{StreamBufferHandle, TaskHandle, TimerHandle};
 

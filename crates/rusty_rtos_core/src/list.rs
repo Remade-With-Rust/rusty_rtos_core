@@ -311,7 +311,11 @@ pub type ItemId = u16;
 /// load is two loads, on every step of the sorted insert walk. Measured on
 /// `core-ir` at i686: **-5.12%** for the narrow key alone.
 ///
-/// Sealed by construction: the only implementors are here.
+/// The implementors a kernel needs are here. The trait is NOT sealed, so the
+/// promise is the implementor's: [`ListValue::MAX`] must be the largest value
+/// the type has. The end marker carries it and the ordered walk stops on it
+/// alone, so an item that sorts above it sends that walk round for ever in a
+/// release build (a debug build counts steps and answers an error).
 pub trait ListValue: Copy + Ord + Default + core::fmt::Debug {
     /// `portMAX_DELAY` at this width: sorts last, and is the end marker's
     /// own value.
@@ -650,8 +654,12 @@ impl<V: ListValue, const N: usize, const L: usize> ListsOf<V, N, L> {
             None => self.item(item)?.value,
         };
         let end = Self::end_of(list);
-        let (before, after) = if value == Self::MAX_VALUE {
-            (self.at(end).prev, end)
+        let tail = self.at(end).prev;
+        // An empty list needs no walk: an event list with nobody waiting and
+        // a timer list with nothing due are the usual ones, and the walk
+        // would set up its registers to read the marker and stop.
+        let (before, after) = if value == Self::MAX_VALUE || tail == end {
+            (tail, end)
         } else {
             // Walk while the NEXT node's value is <= ours. The marker
             // carries `MAX_VALUE`, so this stops there at the latest and
@@ -835,31 +843,30 @@ impl<V: ListValue, const N: usize, const L: usize> ListsOf<V, N, L> {
             let n = self.item(item)?;
             (n.prev, n.next, n.container)
         };
-        if container == NO_LIST {
+        // `container` is the index of a list or [`NO_LIST`], and `SIZES_FIT`
+        // keeps `NO_LIST` out of `meta`'s range, so the bounds check IS the
+        // "in no list" test. Asked first, it is also the only one.
+        let Some(m) = self.meta.get_mut(usize::from(container)) else {
             return Err(Error::NotActive);
-        }
-        // Both unconditional, for the same reason as `link_between`.
-        self.at_mut(next).prev = prev;
-        self.at_mut(prev).next = next;
-        {
-            // `item` was validated above, so this needs no second check.
-            //
-            // ONLY `container`, which is what `uxListRemove` clears too. The
-            // two `NONE` writes that used to be here were hygiene, not
-            // safety: nothing can follow a removed node's links, because
-            // every path to them goes through a `container != NO_LIST` test
-            // first. They cost 2 stores per removal and the C makes neither.
-            self.at_mut(item).container = NO_LIST;
-        }
-        // `container` came out of a linked node, so it names a real list.
-        let m = self.list_meta_mut(container)?;
+        };
         if m.cursor == item {
             m.cursor = prev;
         }
-        // Wrapping: this is reached only after the item was found in this
-        // list and unlinked from it, so the length is at least one.
+        // Wrapping: the item is in this list, so the length is at least one.
         m.len = m.len.wrapping_sub(1);
-        Ok(m.len)
+        let len = m.len;
+        // Both unconditional, for the same reason as `link_between`.
+        self.at_mut(next).prev = prev;
+        self.at_mut(prev).next = next;
+        // `item` was validated above, so this needs no second check.
+        //
+        // ONLY `container`, which is what `uxListRemove` clears too. The
+        // two `NONE` writes that used to be here were hygiene, not
+        // safety: nothing can follow a removed node's links, because
+        // every path to them goes through a `container != NO_LIST` test
+        // first. They cost 2 stores per removal and the C makes neither.
+        self.at_mut(item).container = NO_LIST;
+        Ok(len)
     }
 
     /// `listLIST_IS_EMPTY`.
@@ -904,9 +911,12 @@ impl<V: ListValue, const N: usize, const L: usize> ListsOf<V, N, L> {
     ///
     /// [`Error::InvalidArgument`] if `list` names no list.
     pub fn head(&self, list: ListId) -> Result<Option<ItemId>> {
-        let len = self.list_meta(list)?.len;
+        // The links answer for the count: a list is empty exactly when its
+        // marker is its own `next`. (On x86-64 this once cost 3.7%, because
+        // `iter` was built from `head` AND `len`; it no longer is.)
+        let _ = self.list_meta(list)?;
         let first = self.at(Self::end_of(list)).next;
-        Ok((len > 0 && !Self::is_end(first)).then_some(first))
+        Ok((!Self::is_end(first)).then_some(first))
     }
 
     /// The first item's value, or [`ListsOf::MAX_VALUE`] when empty.
@@ -972,12 +982,15 @@ impl<V: ListValue, const N: usize, const L: usize> ListsOf<V, N, L> {
         let _ = self.list_meta(list)?;
         let end = Self::end_of(list);
         let tail = self.at(end).prev;
-        // An empty list answers `MAX_VALUE` here without a branch, because
-        // `tail` is then the marker and a marker carries `MAX_VALUE`.
         let tail_value = self.at(tail).value;
         // `>=`, not `>`: `vListInsert` puts a later equal value AFTER the
         // ones already there, which is exactly where appending puts it.
-        if value >= tail_value {
+        //
+        // An EMPTY list is the other append. Its tail is the marker, which
+        // carries `MAX_VALUE`, so the compare alone sends the item down the
+        // walk to be told what is known here: one sleeping task, which is
+        // the usual delayed list, paid the walk on every sleep.
+        if value >= tail_value || tail == end {
             // A TRUE append: linked between the tail and the end marker.
             //
             // NOT `insert_end`, which links before the CURSOR and so appends
@@ -1462,6 +1475,39 @@ mod tests {
         // `insert_end` keeps the item's own, so a missed `set_value` here
         // would leave a zero at the tail and only show up as a wake order.
         assert_eq!(l.value(3).unwrap(), 30);
+    }
+
+    /// The append shortcuts agree with the walk, step by step, through lists
+    /// that empty and refill -- the state the empty shortcut is about.
+    #[test]
+    fn insert_sorted_agrees_with_insert_as_a_list_empties_and_refills() {
+        let mut fast = Lists::<16, 2>::new();
+        let mut walk = Lists::<16, 2>::new();
+        // What both must be: a sorted vector, later equals after earlier.
+        let mut model: Vec<(u64, u16)> = Vec::new();
+        for step in 0_u16..200 {
+            let item = step * 5 % 6;
+            let value = u64::from(step * 7 % 11);
+            if fast.container(item).unwrap().is_some() {
+                model.retain(|&(_, i)| i != item);
+                assert_eq!(fast.remove(item), Ok(model.len()));
+                assert_eq!(walk.remove(item), Ok(model.len()));
+            } else {
+                // `u64::MAX` is the marker's own value: the tie to get wrong.
+                let value = if value == 10 { u64::MAX } else { value };
+                let at = model.partition_point(|&(v, _)| v <= value);
+                model.insert(at, (value, item));
+                assert_eq!(fast.insert_sorted(0, item, value), Ok(()));
+                assert_eq!(walk.insert(0, item, value), Ok(()));
+            }
+            let want: Vec<u16> = model.iter().map(|&(_, i)| i).collect();
+            assert_eq!(order(&fast, 0), want, "step {step}");
+            assert_eq!(order(&walk, 0), want, "step {step}");
+            assert_eq!(fast.next_round_robin(0), walk.next_round_robin(0));
+        }
+        // And the refusals are the same from an empty list.
+        assert_eq!(fast.insert_sorted(2, 7, 1), walk.insert(2, 7, 1));
+        assert_eq!(fast.insert_sorted(1, 99, 1), walk.insert(1, 99, 1));
     }
 
     /// The tie rule, which is the promise that is silent when broken.

@@ -7,8 +7,11 @@
 //! another; `Tick<Bits16>` wraps at 65 535 on the host exactly as it does on
 //! a chip, which is where the wrap tests live.
 
+use core::cmp::Ordering;
 use core::fmt;
 use core::marker::PhantomData;
+
+use crate::text::Tail;
 
 mod sealed {
     pub trait Sealed {}
@@ -54,7 +57,7 @@ impl TickWidth for Bits64 {
 ///
 /// Stored as a `u64` masked to the width, so the same code path serves every
 /// width and every arithmetic test can be run at all three on the host.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Tick<W: TickWidth> {
     raw: u64,
     width: PhantomData<W>,
@@ -78,7 +81,10 @@ impl<W: TickWidth> Tick<W> {
     /// The count as a number.
     #[must_use]
     pub const fn get(self) -> u64 {
-        self.raw
+        // Every constructor masked it, so this changes nothing -- except that
+        // the compiler now knows it too, and compares, stores and prints a
+        // 32-bit tick without its high word.
+        self.raw & W::MAX
     }
 
     /// The width in bits.
@@ -122,7 +128,23 @@ impl<W: TickWidth> Tick<W> {
     /// belongs in the overflow delayed list).
     #[must_use]
     pub const fn overflows_by(self, n: u64) -> bool {
-        self.checked_add(n).is_none()
+        // The room left before the wrap. One compare, where building the sum to
+        // see whether it wrapped takes a mask and two.
+        n > W::MAX.wrapping_sub(self.raw)
+    }
+}
+
+// Manual, because a derive asks for `W: Ord` and no width has an order: derived,
+// `a < b` compiled for no tick at all. The order is the COUNT's, so it does not
+// see a wrap -- `Tick::since` is the question that does.
+impl<W: TickWidth> PartialOrd for Tick<W> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl<W: TickWidth> Ord for Tick<W> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.get().cmp(&other.get())
     }
 }
 
@@ -134,13 +156,23 @@ impl<W: TickWidth> Default for Tick<W> {
 
 impl<W: TickWidth> fmt::Debug for Tick<W> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Tick<{}>({})", W::BITS, self.raw)
+        let mut t = Tail::new();
+        t.byte(b')');
+        t.long_number(self.raw);
+        t.byte(b'(');
+        t.byte(b'>');
+        t.number(W::BITS);
+        t.byte(b'<');
+        f.write_str("Tick")?;
+        f.write_str(t.as_str())
     }
 }
 
 impl<W: TickWidth> fmt::Display for Tick<W> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.raw)
+        let mut t = Tail::new();
+        t.long_number(self.raw);
+        f.write_str(t.as_str())
     }
 }
 
@@ -168,6 +200,51 @@ mod tests {
         assert_eq!(Tick::<Bits32>::ZERO.since(Tick::MAX), 1);
     }
 
+    /// Ticks compare as their counts, at a named width and at a generic one.
+    #[test]
+    fn ticks_compare_as_their_counts() {
+        fn at<W: TickWidth>() {
+            let edges = [0, 1, W::MAX / 2, W::MAX - 1, W::MAX];
+            for a in edges {
+                for b in edges {
+                    let (x, y) = (Tick::<W>::new(a), Tick::<W>::new(b));
+                    assert_eq!(x.cmp(&y), a.cmp(&b));
+                    assert_eq!(x.partial_cmp(&y), a.partial_cmp(&b));
+                    assert_eq!(x.max(y).get(), a.max(b));
+                }
+            }
+        }
+        at::<Bits16>();
+        at::<Bits32>();
+        at::<Bits64>();
+        assert!(Tick::<Bits32>::new(1) < Tick::<Bits32>::MAX);
+    }
+
+    /// The two spellings of "does this wake time wrap?" agree, at each width
+    /// and around each edge of it.
+    #[test]
+    fn overflows_by_is_checked_add_failing() {
+        fn at<W: TickWidth>() {
+            let edges = [0, 1, 2, W::MAX / 2, W::MAX - 1, W::MAX];
+            for raw in edges {
+                let t = Tick::<W>::new(raw);
+                for around in edges
+                    .into_iter()
+                    .chain([W::MAX - raw, u64::MAX, u64::MAX - raw])
+                {
+                    for n in [around.wrapping_sub(1), around, around.wrapping_add(1)] {
+                        let wraps = u128::from(raw) + u128::from(n) > u128::from(W::MAX);
+                        assert_eq!(t.overflows_by(n), wraps, "{t:?} + {n}");
+                        assert_eq!(t.checked_add(n).is_none(), wraps, "{t:?} + {n}");
+                    }
+                }
+            }
+        }
+        at::<Bits16>();
+        at::<Bits32>();
+        at::<Bits64>();
+    }
+
     #[test]
     fn checked_add_names_the_overflow_list() {
         let t = Tick::<Bits16>::new(65_000);
@@ -180,6 +257,32 @@ mod tests {
             Tick::<Bits64>::ZERO.checked_add(u64::MAX).map(Tick::get),
             Some(u64::MAX)
         );
+    }
+
+    /// The text is the number's own, at every length and past 32 bits, and a
+    /// width on the outside still pads nothing.
+    #[test]
+    fn a_tick_prints_as_its_number() {
+        extern crate std;
+        use std::format;
+        let mut n = 1u64;
+        let mut edges = std::vec![0, u64::from(u32::MAX), u64::MAX];
+        while let Some(next) = n.checked_mul(10) {
+            edges.extend([n, next.wrapping_sub(1), next.wrapping_add(10_001)]);
+            n = next;
+        }
+        edges.extend((0..64).flat_map(|b| {
+            let p = 1u64 << b;
+            [p, p.wrapping_sub(1)]
+        }));
+        for n in edges {
+            let t = Tick::<Bits64>::new(n);
+            assert_eq!(format!("{t}"), format!("{n}"));
+            assert_eq!(format!("{t:?}"), format!("Tick<64>({n})"));
+            assert_eq!(format!("{t:>40}"), format!("{n}"));
+            let t = Tick::<Bits16>::new(n);
+            assert_eq!(format!("{t:?}"), format!("Tick<16>({})", t.get()));
+        }
     }
 
     #[test]

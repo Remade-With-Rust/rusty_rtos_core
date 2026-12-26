@@ -9,6 +9,53 @@
 use crate::config::Config;
 use crate::tick::TickWidth;
 
+/// `n / by`, floored; `0` when `by` is zero.
+///
+/// A 32-bit target has no 64-bit divide, so `n / by` is a call into the
+/// compiler's runtime even when `by` is a constant. The times a firmware
+/// converts fit in 32 bits, and there the quotient is one multiply. Past
+/// them, [`long_quotient`] divides by hand.
+#[inline]
+pub(crate) const fn quotient(n: u64, by: u32) -> u64 {
+    if n <= u32::MAX as u64 {
+        // Fits: tested on the line above.
+        return match (n as u32).checked_div(by) {
+            Some(q) => q as u64,
+            None => 0,
+        };
+    }
+    long_quotient(n, by)
+}
+
+/// Long division, sixteen bits at a time: what the schoolbook does with a
+/// one-digit divisor. Every step is a 32-bit divide by a constant.
+#[inline]
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "`by` is not zero on any path that divides by it, and a divide by a non-zero u32 cannot overflow; kept as `/` and `%` so the constant reaches the divide"
+)]
+const fn long_quotient(n: u64, by: u32) -> u64 {
+    if by == 0 {
+        return 0;
+    }
+    // A remainder is carried in the high half of a word, so it has to fit one.
+    if by > u16::MAX as u32 {
+        // A million is a thousand thousands, and a floor of a floor is the
+        // floor of the whole.
+        if by % 1000 == 0 && by / 1000 <= u16::MAX as u32 {
+            return long_quotient(long_quotient(n, 1000), by / 1000);
+        }
+        return n / by as u64;
+    }
+    let (hi, lo) = ((n >> 32) as u32, n as u32);
+    let (top, rem) = (hi / by, hi % by);
+    let digits = (rem << 16) | (lo >> 16);
+    let (mid, rem) = (digits / by, digits % by);
+    let digits = (rem << 16) | (lo & 0xFFFF);
+    // `rem < by`, so `mid` and the last digit are each below 2^16.
+    ((top as u64) << 32) | ((mid << 16) | (digits / by)) as u64
+}
+
 /// A span of wall time, converted to ticks against a configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Duration {
@@ -50,7 +97,7 @@ impl Duration {
     /// The span in whole milliseconds, floored.
     #[must_use]
     pub const fn as_millis(self) -> u64 {
-        self.micros / 1000
+        quotient(self.micros, 1000)
     }
 
     /// The span in ticks of `C`, floored like `pdMS_TO_TICKS`, saturating at
@@ -60,11 +107,21 @@ impl Duration {
     pub fn to_ticks<C: Config>(self) -> u64 {
         let hz = u64::from(C::TICK_RATE_HZ);
         let max = <C::Tick as TickWidth>::MAX;
+        // At a rate that divides a million, a tick is a whole number of
+        // microseconds and one division says it all.
+        let per_tick = 1_000_000u32.checked_div(C::TICK_RATE_HZ).unwrap_or(0);
+        if per_tick.wrapping_mul(C::TICK_RATE_HZ) == 1_000_000 {
+            return quotient(self.micros, per_tick).min(max);
+        }
         // micros * hz / 1_000_000, without overflowing on the way.
-        let whole_secs = self.micros / 1_000_000;
-        let rem_micros = self.micros % 1_000_000;
+        let whole_secs = quotient(self.micros, 1_000_000);
+        // Below a million, so the low halves alone give it.
+        let rem_micros =
+            (self.micros as u32).wrapping_sub((whole_secs as u32).wrapping_mul(1_000_000));
         let from_secs = whole_secs.checked_mul(hz);
-        let from_rem = rem_micros.checked_mul(hz).map(|n| n / 1_000_000);
+        let from_rem = u64::from(rem_micros)
+            .checked_mul(hz)
+            .map(|n| quotient(n, 1_000_000));
         match (from_secs, from_rem) {
             (Some(a), Some(b)) => a.saturating_add(b).min(max),
             _ => max,

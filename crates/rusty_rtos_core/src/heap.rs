@@ -1,4 +1,8 @@
-//! The Heap seam: the only way the kernel allocates.
+//! The Heap seam: the shape an allocating kernel would ask through.
+//!
+//! **Not wired yet.** The kernel keeps its objects in arenas and has no
+//! parameter to take a [`Heap`] through, and `rusty_rtos_heap`'s heaps do not
+//! implement the trait (their `alloc` and `free` take `&mut self`).
 //!
 //! `pvPortMalloc` / `vPortFree` and the two size probes, as a trait. Static
 //! allocation (the arena, and caller-owned stacks) needs no heap at all;

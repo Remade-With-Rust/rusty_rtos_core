@@ -20,7 +20,7 @@ static ALLOC: rusty_rtos_alloc::Alloc = rusty_rtos_alloc::Alloc;
 ## On a chip: `small-metal`
 
 ```toml
-rusty_rtos_alloc = { version = "0.1", default-features = false, features = ["small-metal"] }
+rusty_rtos_alloc = { version = "0.2", default-features = false, features = ["small-metal"] }
 ```
 
 ```text

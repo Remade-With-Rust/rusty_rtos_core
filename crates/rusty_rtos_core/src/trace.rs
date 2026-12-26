@@ -433,15 +433,29 @@ pub struct CountTrace {
     pub ticks: u64,
 }
 
+/// One more, stopping at `u64::MAX`.
+///
+/// The low half is a word on a 32-bit target, and until it wraps the high half
+/// neither changes nor needs testing for the end.
+#[inline]
+fn bump(count: &mut u64) {
+    let low = (*count as u32).wrapping_add(1);
+    if low == 0 {
+        *count = count.saturating_add(1);
+    } else {
+        *count = (*count >> 32 << 32) | u64::from(low);
+    }
+}
+
 impl Trace for CountTrace {
     // Only the count is kept, so the name is never read.
     const WANTS_NAMES: bool = false;
 
     fn event(&mut self, _tick: u64, event: Event<'_>) {
-        self.events = self.events.saturating_add(1);
+        bump(&mut self.events);
         match event {
-            Event::TaskSwitchedIn { .. } => self.switches = self.switches.saturating_add(1),
-            Event::TaskIncrementTick { .. } => self.ticks = self.ticks.saturating_add(1),
+            Event::TaskSwitchedIn { .. } => bump(&mut self.switches),
+            Event::TaskIncrementTick { .. } => bump(&mut self.ticks),
             _ => {}
         }
     }
@@ -481,6 +495,30 @@ mod tests {
         let mut sink = Scheduling::new(CountTrace::default());
         play(&mut sink, ticks, switch_at_six);
         sink.into_inner()
+    }
+
+    #[test]
+    fn a_count_steps_by_one_and_stops_at_the_top() {
+        let low = u64::from(u32::MAX);
+        for n in [
+            0,
+            1,
+            low - 1,
+            low,
+            low + 1,
+            low << 32,
+            u64::MAX - 1,
+            u64::MAX,
+        ] {
+            let mut count = CountTrace {
+                events: n,
+                switches: n,
+                ticks: n,
+            };
+            count.event(0, Event::TaskIncrementTick { tick: 0 });
+            let next = n.saturating_add(1);
+            assert_eq!((count.events, count.switches, count.ticks), (next, n, next));
+        }
     }
 
     /// The property the whole tickless claim rests on: a run that slept
