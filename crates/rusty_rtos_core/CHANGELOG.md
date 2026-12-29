@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.11](https://github.com/Remade-With-Rust/rusty_rtos_core/compare/rusty_rtos_core-v0.2.10...rusty_rtos_core-v0.2.11) - 2026-12-29
+
+### Other
+
+- 5,685 active installs
+- 5,577 active installs
+
 ## [0.2.10](https://github.com/Remade-With-Rust/rusty_rtos_core/compare/rusty_rtos_core-v0.2.9...rusty_rtos_core-v0.2.10) - 2026-12-26
 
 ### Other
